@@ -1,4 +1,5 @@
 import { App, TAbstractFile, TFile, TFolder } from "obsidian";
+import { around } from "monkey-around";
 
 import { hasNotebundleSuffix, inspectNotebundle, NOTEBUNDLE_SUFFIX } from "../notebundle";
 import { BundleRow, NOTEBUNDLE_PATCH_UI_ATTRIBUTE } from "./BundleRow";
@@ -19,6 +20,7 @@ export class ExplorerViewController {
 
     private open_primary_note_on_click: boolean;
 
+    private removeRenamePatch: (() => void) | null = null;
     private refreshFrame: number | null = null;
     private activeFile: TFile | null = null;
     private activeUpdateQueued = false;
@@ -54,6 +56,7 @@ export class ExplorerViewController {
                 attributeFilter: ["data-path", "contenteditable"],
             });
 
+            this.installRenamePatch();
             this.applyOptions(options);
         } catch (error) {
             this.detach();
@@ -64,6 +67,8 @@ export class ExplorerViewController {
     public detach(): void {
         this.activeUpdateQueued = false;
         this.observer.disconnect();
+        this.removeRenamePatch?.();
+        this.removeRenamePatch = null;
 
         if (this.refreshFrame !== null) this.win.cancelAnimationFrame(this.refreshFrame);
         this.refreshFrame = null;
@@ -84,6 +89,14 @@ export class ExplorerViewController {
         } catch (error) {
             console.error("obsidian-notebundle: ExplorerViewController sort dispose error", error);
         }
+    }
+
+    public matchesViewDocument(): boolean {
+        return (
+            this.view.containerEl === this.root &&
+            this.root.ownerDocument.defaultView === this.win &&
+            !this.win.closed
+        );
     }
 
     public applyOptions(options: {
@@ -135,6 +148,58 @@ export class ExplorerViewController {
             this.refreshRows();
         });
     };
+
+    private installRenamePatch(): void {
+        if (typeof this.view.startRenameFile !== "function") return;
+
+        const selectBundleName = (file: TAbstractFile): void => {
+            if (this.removeRenamePatch && this.matchesViewDocument()) this.selectBundleName(file);
+        };
+        const view = this.view as ExplorerView & Required<Pick<ExplorerView, "startRenameFile">>;
+        this.removeRenamePatch = around(view, {
+            startRenameFile: (next) =>
+                async function (this: ExplorerView, file: TAbstractFile): Promise<void> {
+                    await next.call(this, file);
+                    selectBundleName(file);
+                },
+        });
+    }
+
+    private selectBundleName(file: TAbstractFile): void {
+        if (
+            !(file instanceof TFolder) ||
+            !hasNotebundleSuffix(file) ||
+            this.view.fileBeingRenamed !== file
+        )
+            return;
+
+        const item = this.view.fileItems?.[file.path] as Partial<ExplorerFolderItem> | undefined;
+        if (item?.file !== file || !item.innerEl) return;
+
+        const { innerEl } = item;
+        const doc = innerEl.ownerDocument;
+        const text = innerEl.firstChild;
+        const selection = doc.defaultView?.getSelection();
+        if (
+            doc.activeElement !== innerEl ||
+            innerEl.getAttribute("contenteditable") !== "true" ||
+            innerEl.childNodes.length !== 1 ||
+            text?.nodeType !== Node.TEXT_NODE ||
+            text.nodeValue !== file.name ||
+            !selection ||
+            selection.rangeCount !== 1 ||
+            !selection.containsNode(innerEl, true) ||
+            selection.toString() !== file.name
+        )
+            return;
+
+        // Only include bundle name without .notebundle suffix from the initial selection.
+        const range = doc.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, file.name.length - NOTEBUNDLE_SUFFIX.length);
+        selection.removeAllRanges();
+        selection.addRange(range);
+    }
 
     private readonly onDomChange = (records: MutationRecord[]): void => {
         const needsRefresh = records.some((record) => {

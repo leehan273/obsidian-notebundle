@@ -101,7 +101,10 @@ export class CoreFileExplorerPatchManager extends Component {
         );
 
         Array.from(this.controllers)
-            .filter(([view, _viewController]) => !currentViews.has(view))
+            .filter(
+                ([view, controller]) =>
+                    !currentViews.has(view) || !controller.matchesViewDocument(),
+            )
             .forEach(([view, controller]) => {
                 this.detachController(view, controller);
             });

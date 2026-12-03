@@ -81,50 +81,12 @@ export class BundleRow {
         ): unknown => {
             return this.interceptSelfClick(item, event, passthrough);
         };
-        const selectBundleName = (item: ExplorerFolderItem): void => {
-            if (item === this.item) this.selectBundleName();
-        };
-
         return around(this.item, {
             onSelfClick: (nextSelfClick) =>
                 function (this: ExplorerFolderItem, event: ExplorerInput): unknown {
                     return interceptor(this, event, () => nextSelfClick.call(this, event));
                 },
-            startRename: (nextRename) =>
-                function (this: ExplorerFolderItem): unknown {
-                    const result = nextRename.call(this);
-                    selectBundleName(this);
-                    return result;
-                },
         });
-    }
-
-    private selectBundleName(): void {
-        const { file, innerEl } = this.item;
-        if (!hasNotebundleSuffix(file) || this.view.fileBeingRenamed !== file) return;
-
-        const doc = innerEl.ownerDocument;
-        const text = innerEl.firstChild;
-        const selection = doc.defaultView?.getSelection();
-        if (
-            doc.activeElement !== innerEl ||
-            innerEl.getAttribute("contenteditable") !== "true" ||
-            innerEl.childNodes.length !== 1 ||
-            text?.nodeType !== Node.TEXT_NODE ||
-            text.nodeValue !== file.name ||
-            !selection ||
-            selection.rangeCount !== 1 ||
-            !selection.containsNode(innerEl, true) ||
-            selection.toString() !== file.name
-        )
-            return;
-
-        // Only include bundle name without .notebundle suffix from the initial selection.
-        const range = doc.createRange();
-        range.setStart(text, 0);
-        range.setEnd(text, file.name.length - NOTEBUNDLE_SUFFIX.length);
-        selection.removeAllRanges();
-        selection.addRange(range);
     }
 
     public render(inspection: NotebundleInspection, activeFile: TFile | null): void {

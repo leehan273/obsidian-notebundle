@@ -12,14 +12,14 @@ interface AttachmentVault extends Vault {
 
 export interface AttachmentApp extends App {
     vault: AttachmentVault;
-    saveAttachment(name: string, extension: string, data: ArrayBuffer): Promise<TFile>;
+    saveAttachment(
+        name: string,
+        extension: string,
+        data: ArrayBuffer,
+        source?: TFile | null,
+    ): Promise<TFile>;
     importAttachments(files: readonly unknown[], folder: TFolder | null): Promise<TFile[]>;
     importDirectory(path: string, name: string, folder: TFolder | null): Promise<TFolder | null>;
-}
-
-interface AttachmentOrigin {
-    readonly note: TFile | null;
-    readonly onCreated?: (file: TFile) => void;
 }
 
 interface PathRequest {
@@ -30,8 +30,7 @@ interface PathRequest {
 
 export class AttachmentStorageObserver extends Component {
     private readonly requestsByPath = new Map<string, PathRequest>();
-    private synchronousOrigin: AttachmentOrigin | null = null;
-    private callingNativeSave = false;
+    private synchronousOrigin: TFile | null | undefined;
     private listening = false;
 
     public constructor(
@@ -44,27 +43,10 @@ export class AttachmentStorageObserver extends Component {
     public override onload(): void {
         this.listening = true;
         const getOrigin = () => this.synchronousOrigin;
-        const withOrigin = this.withOrigin.bind(this);
-        const runNativeSave = this.runNativeSave.bind(this);
-        const recordCreatedAttachment = this.recordCreatedAttachment.bind(this);
         const observePathRequest = this.observePathRequest.bind(this);
         const observeBinaryCreation = this.observeBinaryCreation.bind(this);
         this.register(
             around(this.app, {
-                saveAttachment: (next) =>
-                    async function (
-                        this: AttachmentApp,
-                        name: string,
-                        extension: string,
-                        data: ArrayBuffer,
-                    ): Promise<TFile> {
-                        const origin = getOrigin() ?? { note: this.workspace.getActiveFile() };
-                        const file = await runNativeSave(() =>
-                            next.call(this, name, extension, data),
-                        );
-                        recordCreatedAttachment(origin, file);
-                        return file;
-                    },
                 importAttachments: (next) =>
                     function (
                         this: AttachmentApp,
@@ -72,13 +54,14 @@ export class AttachmentStorageObserver extends Component {
                         folder: TFolder | null,
                     ): Promise<TFile[]> {
                         const origin = getOrigin();
-                        if (!origin) return next.call(this, files, folder);
+                        // null is an explicit source; undefined means this is not a scoped import.
+                        if (origin === undefined) return next.call(this, files, folder);
 
                         // Keep this import's origin for later saves without replacing app.saveAttachment.
                         const saveAttachment = this.saveAttachment.bind(this);
                         const importer = Object.create(this) as AttachmentApp;
                         importer.saveAttachment = (name, extension, data) =>
-                            withOrigin(origin, () => saveAttachment(name, extension, data));
+                            saveAttachment(name, extension, data, origin);
                         importer.importDirectory = this.importDirectory.bind(this);
                         return next.call(importer, files, folder);
                     },
@@ -117,7 +100,7 @@ export class AttachmentStorageObserver extends Component {
         this.requestsByPath.clear();
     }
 
-    public withOrigin<T>(origin: AttachmentOrigin, next: () => T): T {
+    public withOrigin<T>(origin: TFile | null, next: () => T): T {
         // Scope the origin to this synchronous call; keeping it across await would mix concurrent inputs.
         const previous = this.synchronousOrigin;
         this.synchronousOrigin = origin;
@@ -128,39 +111,16 @@ export class AttachmentStorageObserver extends Component {
         }
     }
 
-    private recordCreatedAttachment(origin: AttachmentOrigin, file: TFile): void {
-        if (
-            !this.listening ||
-            !origin.note ||
-            this.app.vault.getAbstractFileByPath(origin.note.path) !== origin.note
-        )
-            return;
-        if (origin.onCreated) origin.onCreated(file);
-        else this.onCreated(origin.note, file);
-    }
-
-    private runNativeSave(next: () => Promise<TFile>): Promise<TFile> {
-        // Suppress the synchronous path-request attribution; saveAttachment reports the result itself.
-        const previous = this.callingNativeSave;
-        this.callingNativeSave = true;
-        try {
-            return next();
-        } finally {
-            this.callingNativeSave = previous;
-        }
-    }
-
     private async observePathRequest(
         source: TFile | null,
         next: () => Promise<string>,
     ): Promise<string> {
-        const note = this.callingNativeSave ? null : source;
         const path = await next();
         this.removeExpiredRequests();
         if (!this.listening || this.app.vault.getAbstractFileByPath(path)) return path;
         const previous = this.requestsByPath.get(path);
         this.requestsByPath.set(path, {
-            note,
+            note: source,
             createdAt: Date.now(),
             ambiguous: previous !== undefined,
         });
@@ -172,8 +132,13 @@ export class AttachmentStorageObserver extends Component {
         const request = this.requestsByPath.get(path);
         this.requestsByPath.delete(path);
         const file = await next();
-        if (request?.note && !request.ambiguous)
-            this.recordCreatedAttachment({ note: request.note }, file);
+        if (
+            this.listening &&
+            request?.note &&
+            !request.ambiguous &&
+            this.app.vault.getAbstractFileByPath(request.note.path) === request.note
+        )
+            this.onCreated(request.note, file);
         return file;
     }
 

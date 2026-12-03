@@ -24,7 +24,6 @@ export interface ExplorerFolderItem {
     collapsed: boolean;
     onSelfClick(event: ExplorerInput): unknown;
     toggleCollapsed(animate: boolean): unknown;
-    startRename(): unknown;
 }
 
 export interface ExplorerView {
@@ -34,6 +33,7 @@ export interface ExplorerView {
         handleItemSelection(event: ExplorerInput, item: ExplorerFolderItem): boolean;
     };
     fileBeingRenamed?: TAbstractFile | null;
+    startRenameFile?: (file: TAbstractFile) => Promise<void>;
     searchQuery?: unknown;
     sortOrder?: unknown;
     getSortedFolderItems?: (folder: ExplorerSortInput) => unknown;
@@ -46,8 +46,7 @@ export type ExplorerRowApiMember =
     | "item"
     | "item.collapsed"
     | "item.onSelfClick"
-    | "item.toggleCollapsed"
-    | "item.startRename";
+    | "item.toggleCollapsed";
 
 export type FolderItemLookup =
     | { kind: "ready"; item: ExplorerFolderItem }
@@ -84,9 +83,5 @@ export function getFolderItem(
     if (typeof item.toggleCollapsed !== "function") {
         return { kind: "unsupported", member: "item.toggleCollapsed" };
     }
-    if (typeof item.startRename !== "function") {
-        return { kind: "unsupported", member: "item.startRename" };
-    }
-
     return { kind: "ready", item: item as ExplorerFolderItem };
 }

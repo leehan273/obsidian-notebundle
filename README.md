@@ -2,7 +2,7 @@
 
 Obsidian plugin to support the Notebundle (.notebundle) convention natively.
 
-Tested with Obsidian 1.15.1 (Linux, Android)
+Tested with Obsidian 1.16.0 Desktop (Linux), Obsidian 1.15.1 Mobile (Android)
 
 ![screenshot-vault](./screenshot-vault.png)
 

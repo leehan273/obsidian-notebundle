@@ -158,11 +158,8 @@ export class NotebundleAttachmentsHandler extends Component {
             });
         } finally {
             collection.running = false;
-            if (collection.collectionRequested && collection.pending) this.requestCollection(note);
-            else {
-                collection.collectionRequested = false;
-                if (!collection.pending) this.collections.delete(note);
-            }
+            collection.collectionRequested = false;
+            if (!collection.pending) this.collections.delete(note);
         }
     }
 
